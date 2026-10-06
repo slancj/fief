@@ -123,6 +123,25 @@ def register(sub: argparse._SubParsersAction) -> None:
         help="query the isolated and system daemons, labeled",
     )
     status.set_defaults(func=run)
+    ssh = mesh_sub.add_parser(
+        "ssh", help="ssh via this box's isolated mesh node (not the system daemon)"
+    )
+    ssh.add_argument("target", help="user@host or host on the mesh")
+    ssh.add_argument(
+        "remote_args",
+        nargs=argparse.REMAINDER,
+        help="remote command, e.g. `-- id -u`",
+    )
+    ssh.set_defaults(func=run)
+    run_passthrough = mesh_sub.add_parser(
+        "run", help="run a raw mesh CLI command against the isolated daemon"
+    )
+    run_passthrough.add_argument(
+        "cmd_args",
+        nargs=argparse.REMAINDER,
+        help="e.g. `status`, `ping <host>` (bare `run` shows status)",
+    )
+    run_passthrough.set_defaults(func=run)
 
 
 def apply_cli_overrides(cfg: MeshConfig, args: argparse.Namespace) -> MeshConfig:
@@ -144,7 +163,70 @@ def run(args: argparse.Namespace) -> int:
         return run_mesh(cfg, log=LOG.log)
     if args.mesh_cmd == "down":
         return cmd_down(cfg=cfg)
+    if args.mesh_cmd == "ssh":
+        remote = list(getattr(args, "remote_args", []) or [])
+        if remote[:1] == ["--"]:
+            remote = remote[1:]
+        return cmd_mesh_ssh(args.target, remote, cfg=cfg)
+    if args.mesh_cmd == "run":
+        return cmd_mesh_run(list(getattr(args, "cmd_args", []) or []), cfg=cfg)
     return cmd_status(cfg=cfg, json_output=args.json, all_nodes=args.all)
+
+
+def _isolated_cli_and_socket(
+    cfg: MeshConfig | None = None,
+    emit: Callable[[str], None] | None = None,
+) -> tuple[Path, Path, MeshConfig] | None:
+    """Resolve (cli, socket) for mesh passthrough commands (ssh/run).
+
+    System mode honors the installed binary + system socket; otherwise the
+    fetched isolated binary + run-dir socket. None = daemon not running
+    (caller prints the hint).
+    """
+    cfg = cfg or mesh_config_from_env()
+    if cfg.system:
+        cli = _cli_for_system(cfg, emit or (lambda msg: None))
+        return cli, resolve_socket(cfg), cfg
+    sock = resolve_socket(cfg, cfg.run_dir or default_run_dir())
+    if not sock.exists():
+        return None
+    cli, _ = ensure_mesh(cfg.version)
+    return cli, sock, cfg
+
+
+def cmd_mesh_ssh(
+    target: str,
+    remote_args: list[str] | tuple[str, ...] = (),
+    cfg: MeshConfig | None = None,
+) -> int:
+    """SSH through this box's mesh node (never the system daemon)."""
+    remote = [a for a in remote_args if a != "--"]
+    resolved = _isolated_cli_and_socket(cfg)
+    if resolved is None:
+        print("Mesh daemon is not running. Start it with 'fief up --no-ssh' first.")
+        return 1
+    cli, sock, _ = resolved
+    return subprocess.run(
+        [str(cli), f"--socket={sock}", "ssh", target, *remote],
+        check=False,
+    ).returncode
+
+
+def cmd_mesh_run(
+    cmd_args: list[str] | tuple[str, ...] = (),
+    cfg: MeshConfig | None = None,
+) -> int:
+    """Run a raw mesh CLI command against this box's mesh node."""
+    args = [a for a in cmd_args if a != "--"] or ["status"]
+    resolved = _isolated_cli_and_socket(cfg)
+    if resolved is None:
+        print("Mesh daemon is not running. Start it with 'fief up --no-ssh' first.")
+        return 1
+    cli, sock, _ = resolved
+    return subprocess.run(
+        [str(cli), f"--socket={sock}", *args],
+        check=False,
+    ).returncode
 
 
 def default_run_dir() -> Path:

@@ -82,14 +82,20 @@ def test_space_public_url():
 
 
 def test_mesh_config_from_env():
+    import fief.config as config_mod
+
     env = _env(
+        FIEF_NO_DOTENV="1",
         FIEF_MESH_KEY="tskey-auth-X",
         FIEF_MESH_HOSTNAME="fief-test",
         FIEF_MESH_SERVE="1080,1081",
         FIEF_MESH_SSH="1",
         FIEF_MESH_EXTRA_ARGS="--foo bar",
     )
-    with mock.patch.dict(os.environ, env, clear=True):
+    with (
+        mock.patch.dict(os.environ, env, clear=True),
+        mock.patch.object(config_mod, "_decrypted_secrets", return_value={}),
+    ):
         cfg = mesh_config_from_env()
         assert cfg.authkey == "tskey-auth-X"
         assert cfg.hostname == "fief-test"

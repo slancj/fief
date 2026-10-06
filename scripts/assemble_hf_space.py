@@ -34,6 +34,7 @@ PAYLOAD_MODULES = (
     "client.py",
     "config.py",
     "config_cmd.py",
+    "doctor.py",
     "egress.py",
     "fetch.py",
     "hub.py",

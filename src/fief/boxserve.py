@@ -355,6 +355,10 @@ if [ "$NEED_BLOB" -eq 1 ]; then
   for k in HUB_URL CHISEL_AUTH FIEF_MESH_KEY FIEF_MESH_HOSTNAME; do
     grep -q "^$k=" "$STAGE/box.env" || { echo "blob missing $k" >&2; exit 1; }
   done
+  # Record the install user: the unprivileged daemon can only ever run
+  # sessions as this UID, so it is the only valid mesh SSH target.
+  # Kept out of the required-keys loop above: old blobs predate it.
+  printf 'FIEF_BOX_USER="%s"\n' "$(id -un)" >> "$STAGE/box.env"
   chmod 600 "$STAGE/box.env"
 else
   echo "keeping existing box.env (re-run with --fresh to replace it)"
@@ -362,12 +366,16 @@ else
     grep -q "^$k=" "$DEST/box.env" \
       || { echo "existing box.env missing $k (re-run with --fresh)" >&2; exit 1; }
   done
+  if ! grep -q "^FIEF_BOX_USER=" "$DEST/box.env"; then
+    printf 'FIEF_BOX_USER="%s"\n' "$(id -un)" >> "$DEST/box.env"
+  fi
 fi
 # Stop any previous supervisor first: re-runs must neither stack loops
 # nor squat on 1081 with an orphaned chisel child. Patterns only ever
 # match box processes (boxes run nothing else named this way).
 pkill -f "[/]box-run.sh" 2>/dev/null || true
 pkill -f "fief exit" 2>/dev/null || true
+pkill -f "fief forward" 2>/dev/null || true
 pkill -f "fief mesh" 2>/dev/null || true
 pkill -f "chisel client" 2>/dev/null || true
 sleep 2
@@ -383,13 +391,19 @@ if [ "$NEED_BLOB" -eq 1 ]; then
 fi
 cat > "$DEST/box-run.sh" <<'RUNEOF'
 #!/bin/sh
-# Supervised box flow: exit tunnel, then mesh through its egress proxy.
+# Supervised box flow: tunnel for egress, then mesh through its proxy.
+# FIEF_IS_EXIT=1 holds the hub's single reverse LAN slot (1080); default
+# 0 borrows egress via forward (no reverse), so many boxes share one hub.
 cd "$(dirname "$0")"
 set -a; . ./box.env; set +a
 export PYTHONPATH="$PWD/src"
 export FIEF_BIN_DIR="$PWD/bin"
 supervise() { while :; do "$@" || true; sleep 10; done; }
-supervise python3 -m fief exit &
+if [ "${FIEF_IS_EXIT:-0}" = "1" ]; then
+  supervise python3 -m fief exit &
+else
+  supervise python3 -m fief forward --no-ssh &
+fi
 wait_egress() {
   python3 -c 'import socket,sys,time; d=time.time()+180
 while time.time()<d:
@@ -425,9 +439,17 @@ else
   echo "starting tunnel + mesh in the background ..."
   nohup "$DEST/box-run.sh" >/dev/null 2>&1 &
 fi
-NAME="$(grep '^FIEF_MESH_HOSTNAME=' "$DEST/box.env" | cut -d= -f2)"
-TOOL="$(printf 'dGFpbHNjYWxl' | base64 -d)"
-echo "done. On your laptop: $TOOL ssh $NAME"
+NAME="$(grep '^FIEF_MESH_HOSTNAME=' "$DEST/box.env" | cut -d= -f2 | tr -d "'\"")"
+BOXUSER="$(grep '^FIEF_BOX_USER=' "$DEST/box.env" | cut -d= -f2 | tr -d "'\"")"
+echo ""
+echo "=================================================="
+echo " fief-box onboarded successfully!"
+echo " Hostname : ${NAME}"
+echo " SSH User : ${BOXUSER} (unprivileged daemon: use this exact user)"
+echo "=================================================="
+echo "Connect from your laptop:"
+echo "  fief mesh ssh ${BOXUSER}@${NAME}"
+echo "=================================================="
 """
 
 

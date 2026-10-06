@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 PKG = REPO / "src" / "fief"
 
 TUNNEL = frozenset({"hub", "client", "chisel", "egress", "sshd"})
-MESH = frozenset({"mesh_run", "mesh_fetch"})
+MESH = frozenset({"mesh_run", "mesh_fetch", "doctor"})
 KERNEL = frozenset(
     {
         "__init__",
@@ -39,6 +39,7 @@ KERNEL = frozenset(
         "proc",
         "log",
         "status",
+        "service",
         "ui_gradio",
         "config_cmd",
     }

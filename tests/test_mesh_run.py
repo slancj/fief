@@ -5,6 +5,8 @@ from fief.mesh_run import (
     build_serve_cmds,
     build_up_cmd,
     check_serve_target,
+    cmd_mesh_run,
+    cmd_mesh_ssh,
     daemon_env,
     resolve_socket,
 )
@@ -395,3 +397,52 @@ def test_run_system_access_denied_hints_operator(monkeypatch, tmp_path):
     assert mesh_run.run_system(cfg, log=logs.append) == 1
     assert any("--operator=$USER" in line for line in logs), logs
     assert any("join failed" in line for line in logs), logs
+
+
+def test_mesh_ssh_without_daemon_hints_up(tmp_path, capsys):
+    import dataclasses
+
+    cfg = dataclasses.replace(_cfg(), run_dir=tmp_path)
+    assert cmd_mesh_ssh("u@h", [], cfg=cfg) == 1
+    assert "fief up --no-ssh" in capsys.readouterr().out
+
+
+def test_mesh_run_without_daemon_hints_up(tmp_path, capsys):
+    import dataclasses
+
+    cfg = dataclasses.replace(_cfg(), run_dir=tmp_path)
+    assert cmd_mesh_run(["status"], cfg=cfg) == 1
+    assert "fief up --no-ssh" in capsys.readouterr().out
+
+
+def test_mesh_ssh_passes_target_and_remote(monkeypatch, tmp_path):
+    from fief import mesh_run
+
+    (tmp_path / "meshd.sock").write_text("")
+    (tmp_path / "cli").write_text("")
+    import dataclasses
+
+    cfg = dataclasses.replace(_cfg(), run_dir=tmp_path)
+    monkeypatch.setattr(
+        mesh_run, "ensure_mesh", lambda version: (tmp_path / "cli", None)
+    )
+    seen: list = []
+
+    class R:
+        returncode = 7
+
+    monkeypatch.setattr(
+        mesh_run.subprocess, "run", lambda cmd, **k: (seen.append(cmd), R())[1]
+    )
+    assert cmd_mesh_ssh("u@h", ["--", "id -u"], cfg=cfg) == 7
+    assert seen[0][-3:] == ["ssh", "u@h", "id -u"]
+
+
+def test_mesh_cli_dispatches_ssh_and_run():
+    from fief.cli import build_parser
+
+    p = build_parser()
+    a = p.parse_args(["mesh", "ssh", "u@h", "--", "id -u"])
+    assert (a.mesh_cmd, a.target, a.remote_args) == ("ssh", "u@h", ["id -u"])
+    b = p.parse_args(["mesh", "run", "ping", "h"])
+    assert (b.mesh_cmd, b.cmd_args) == ("run", ["ping", "h"])

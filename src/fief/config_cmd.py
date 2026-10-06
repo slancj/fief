@@ -4,7 +4,7 @@
   compose/systemd. Redirect to .env (gitignored).
 - `get KEY` prints one decrypted secret value (for scripts; keep out of logs).
 - `edit` opens config/secrets.yaml in sops (encrypts in place per .sops.yaml).
-- `invite [--name NAME]` prints a one-liner + single paste blob that onboards
+- `invite [--name NAME] [--exit]` prints a one-liner + single paste blob that onboards
   a box (`curl $HUB/add.sh | sh`): HUB_URL, CHISEL_AUTH, shared mesh key,
   auto hostname (fief-box-XXXX), mesh SSH on. The blob decodes to dotenv
   lines — keep it out of logs like any secret.
@@ -38,6 +38,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     get.set_defaults(func=run)
     invite = cfg_sub.add_parser("invite", help="print a one-paste box onboarding blob")
     invite.add_argument("--name", default="", help="box hostname (auto fief-box-XXXX)")
+    invite.add_argument(
+        "--exit",
+        action="store_true",
+        help="box holds hub 1080 as LAN exit (default: mesh-only via forward)",
+    )
     invite.set_defaults(func=run)
     cfg_sub.add_parser("edit", help="edit secrets.yaml in sops").set_defaults(func=run)
 
@@ -48,7 +53,7 @@ def run(args: argparse.Namespace) -> int:
     if args.config_cmd == "get":
         return cmd_get(args.key)
     if args.config_cmd == "invite":
-        return cmd_invite(args.name)
+        return cmd_invite(args.name, is_exit=args.exit)
     return cmd_edit()
 
 
@@ -201,7 +206,7 @@ def cmd_get(key: str) -> int:
 _HOSTNAME_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,30}$")
 
 
-def invite_blob(name: str = "") -> tuple[str, str]:
+def invite_blob(name: str = "", is_exit: bool = False) -> tuple[str, str]:
     """Build (hostname, base64 dotenv blob) for one box onboarding paste.
 
     Offline formatter: resolves the shared secrets (env/.env/sops) and
@@ -238,16 +243,17 @@ def invite_blob(name: str = "") -> tuple[str, str]:
         f"CHISEL_AUTH={_shell_quote(auth)}",
         f"FIEF_MESH_KEY={_shell_quote(mesh_key)}",
         f"FIEF_MESH_HOSTNAME={_shell_quote(hostname)}",
+        f"FIEF_IS_EXIT={'1' if is_exit else '0'}",
         "FIEF_MESH_SSH=1",
     ]
     blob = base64.b64encode(("\n".join(lines) + "\n").encode()).decode()
     return hostname, blob
 
 
-def cmd_invite(name: str = "") -> int:
+def cmd_invite(name: str = "", is_exit: bool = False) -> int:
     from .config import default_hub_url
 
-    hostname, blob = invite_blob(name)
+    hostname, blob = invite_blob(name, is_exit)
     hub_url = default_hub_url()
     sys.stdout.write(
         f"on the new box, run:\n  curl -fsSL {hub_url}/add.sh | sh\n"

@@ -22,7 +22,7 @@ def run_hub(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    from . import client, config_cmd, hub, mesh_run, up
+    from . import client, config_cmd, doctor, hub, mesh_run, service, up
 
     p = argparse.ArgumentParser(
         prog="fief", description="Outbound-only chisel tunnel hub + clients."
@@ -32,7 +32,9 @@ def build_parser() -> argparse.ArgumentParser:
     client.register(sub)
     mesh_run.register(sub)
     up.register(sub)
+    service.register(sub)
     config_cmd.register(sub)
+    doctor.register(sub)
     sub.add_parser("version", help="print version").set_defaults(func=run_version)
     return p
 

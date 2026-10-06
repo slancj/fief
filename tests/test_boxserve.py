@@ -40,6 +40,22 @@ def test_shipped_files_carry_no_vendor_signatures():
         assert term not in lowered, term
 
 
+def test_add_sh_records_install_user_and_prints_mesh_ssh():
+    sh = boxserve.add_sh("https://owner-name.hf.space")
+    assert "FIEF_BOX_USER=" in sh
+    assert "$(id -un)" in sh
+    assert "fief mesh ssh ${BOXUSER}@${NAME}" in sh
+    assert "unprivileged daemon" in sh
+
+
+def test_add_sh_box_run_defaults_mesh_only_exit_opt_in():
+    sh = boxserve.add_sh("https://owner-name.hf.space")
+    assert "FIEF_IS_EXIT:-0" in sh
+    assert "python3 -m fief forward --no-ssh" in sh
+    assert "python3 -m fief exit" in sh
+    assert 'pkill -f "fief forward"' in sh
+
+
 def test_add_sh_bakes_hub_and_rejects_plain_http():
     sh = boxserve.add_sh("https://owner-name.hf.space")
     assert 'HUB="https://owner-name.hf.space"' in sh
@@ -196,8 +212,16 @@ def test_add_sh_refresh_swaps_tree_and_keeps_identity(tmp_path, monkeypatch):
         assert (dest / "src" / "fief" / "cli.py").exists()
         assert (dest / "bin" / "chisel").exists()
         assert "FIEF_VERSION=0.0-test" in (dest / "versions").read_text()
-        # identity untouched: no blob prompt, box.env byte-identical
-        assert box_env.read_bytes() == before
+        # identity kept: no blob prompt; a pre-FIEF_BOX_USER env gains
+        # exactly one backfill line and nothing else changes
+        after = box_env.read_text()
+        assert after.startswith(before.decode())
+        extra = after[len(before.decode()) :]
+        assert (
+            extra.startswith('FIEF_BOX_USER="')
+            and extra.endswith('"\n')
+            and extra.count("\n") == 1
+        )
         assert not list(dest.glob(".stage.*"))
     finally:
         server.shutdown()
@@ -327,6 +351,16 @@ def test_invite_blob_round_trip(monkeypatch):
     assert env["FIEF_MESH_KEY"] == "tskey-x"
     assert env["FIEF_MESH_HOSTNAME"] == hostname
     assert env["FIEF_MESH_SSH"] == "1"
+    assert env["FIEF_IS_EXIT"] == "0"
+
+    _, exit_blob = cmd.invite_blob(is_exit=True)
+    exit_env = {}
+    for line in base64.b64decode(exit_blob).decode().splitlines():
+        if line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        exit_env[k.strip()] = v.strip().strip("'")
+    assert exit_env["FIEF_IS_EXIT"] == "1"
 
     hostname, _ = cmd.invite_blob("my-box-1")
     assert hostname == "my-box-1"
@@ -353,6 +387,8 @@ def test_config_invite_cli_parses_and_dispatches(capsys):
     assert callable(args.func)
     args = build_parser().parse_args(["config", "invite", "--name", "box-1"])
     assert args.name == "box-1"
+    args = build_parser().parse_args(["config", "invite", "--exit"])
+    assert args.exit is True
     with mock.patch.object(cmd, "invite_blob", return_value=("box-1", "BLOB")):
         import fief.config as config_mod
 

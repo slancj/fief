@@ -101,6 +101,29 @@ uv run fief up --system            # already on the tailnet: skip the tunnel,
 unless explicitly set (see Mesh). `mesh status --all` queries the
 isolated and system daemons side by side when both exist.
 
+## Background service: fief service (Linux, no terminal tab)
+
+`fief up` is foreground: closing the terminal drops the network.
+`fief service install` snapshots the current env (`.env`/sops resolved,
+written mode 600 to `~/.config/fief/fief.env`) and installs a systemd
+user unit (`~/.config/systemd/user/fief.service`) that runs the same
+`fief up` flow in the background with `Restart=always`, enabled at
+login (linger attempted, warned when not permitted):
+
+```sh
+fief service install                # isolated join: needs CHISEL_AUTH + FIEF_MESH_KEY
+fief service install --system       # keyless: reuse the system daemon login
+fief service install --no-ssh      # no 2222 sshd forward (hubs without SSH_PUBKEY)
+fief service status                 # unit + env paths, active/enabled (exit 1 when down)
+fief service logs -f                # stream the unit journal (`-n 20` for tail)
+fief service uninstall              # stop + remove the unit (env kept)
+fief service uninstall --purge      # also delete the snapshotted env file
+```
+
+Re-install after changing secrets or flags (env is snapshotted at
+install time, not re-read). Boxes already get an equivalent unit from
+`add.sh`; this is the laptop/any-box path for `fief up`.
+
 ## Unblocked internet via hub egress
 
 The hub also runs `--socks5`, so a second local port exits through the
@@ -145,7 +168,9 @@ carries everything else.
 
 1. Laptop: `fief config invite` prints a one-liner plus a single blob
    (`fief config invite --name my-box` to pick the hostname, else auto
-   `fief-box-XXXX`). The blob packs `HUB_URL`, `CHISEL_AUTH`, the
+   `fief-box-XXXX`). Add `--exit` only for the one LAN door holding the
+   hub's reverse `1080` slot (default is mesh-only via `forward`, so many
+   boxes share a hub). The blob packs `HUB_URL`, `CHISEL_AUTH`, the
    **shared** mesh key, hostname, `FIEF_MESH_SSH=1` — treat it like a
    secret. Mint that shared key once (stable, reusable, tagged
    `tag:fief-box` — never `tag:fief-exit`, so route auto-approval can't
@@ -155,8 +180,8 @@ carries everything else.
    must fail the download, never pipe an error page into `sh`). Verifies
    checksums, stages binaries
    into the `ensure_chisel`/`ensure_mesh` layout (never re-downloads),
-   prompts for the blob, writes `box.env` (`chmod 600`), starts `exit`
-   then proxied `mesh up`, installs persistence (systemd user unit →
+   prompts for the blob, writes `box.env` (`chmod 600`), starts the tunnel
+   (`exit` with `--exit`, else `forward --no-ssh`) then proxied `mesh up`, installs persistence (systemd user unit →
    `cron @reboot` → printed re-run notice; the script reports its tier),
    self-checks, and prints the laptop command. Re-running the same
    command refreshes the install cleanly (staged, verified, preflighted,
@@ -164,9 +189,14 @@ carries everything else.
    live) and keeps `box.env`, so refreshes need no paste; pass `--fresh`
    (`curl -fsSL $HUB/add.sh | sh -s -- --fresh`) to replace the identity.
 3. Console: enable the SSH toggle + grant `tag:fief-client` →
-   `tag:fief-box` (tags, never hostnames), delete stale offline entries.
-4. Laptop: `tailscale ssh fief-box-XXXX` (verify with `id -u`), services
-   via `1080` once `forward` is up.
+   `tag:fief-box` for the install user (the `SSH User` printed by `add.sh`;
+   the unprivileged daemon only runs as that UID — every other name fails
+   with `failed to look up local user` / `can't switch user`). Grant
+   against tags, never hostnames; delete stale offline entries.
+4. Laptop: `fief mesh ssh <install-user>@fief-box-XXXX` (verify with
+   `id -u`), services via `1080` once `forward` is up. Diagnose with
+   `fief doctor` (tunnel + daemon + peers, exit 1 when down); raw daemon
+   commands via `fief mesh run ...` (e.g. `fief mesh run status`).
 
 Shell here is tailnet-only by design (chisel-into-box is a later
 feature). LAN routes later: uncomment `FIEF_MESH_ROUTES` in the box's

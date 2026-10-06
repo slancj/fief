@@ -248,6 +248,8 @@ KNOWN_VARS = frozenset(
         "LOCAL_PORT",
         "EGRESS_PORT",
         "EXIT_SOCKS",
+        "FIEF_IS_EXIT",
+        "FIEF_BOX_USER",
         "SPACE_ID",
     }
 )

@@ -44,6 +44,11 @@ def test_every_subcommand_dispatches():
         ["mesh", "up"],
         ["mesh", "down"],
         ["mesh", "status"],
+        ["mesh", "ssh", "u@h"],
+        ["mesh", "ssh", "h", "--", "id -u"],
+        ["mesh", "run", "status"],
+        ["mesh", "run"],
+        ["doctor"],
         ["up"],
         ["up", "--system"],
         ["up", "--no-ssh"],
@@ -51,6 +56,7 @@ def test_every_subcommand_dispatches():
         ["config", "get", "CHISEL_AUTH"],
         ["config", "invite"],
         ["config", "invite", "--name", "box-1"],
+        ["config", "invite", "--exit"],
         ["config", "edit"],
     ):
         assert callable(p.parse_args(argv).func), argv
